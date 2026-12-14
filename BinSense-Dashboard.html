@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BinSense Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #f4f7f5; --card: #ffffff; --text: #16251c; --muted: #6b7c72;
+    --ok: #2e9d57; --half: #e0a21b; --full: #d64545; --line: #e3eae6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1713; --card: #18241d; --text: #e8f1ec; --muted: #8aa095; --line: #26352c; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { padding: 20px 16px 4px; max-width: 900px; margin: 0 auto; display: flex;
+           justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+  h1 { margin: 0; font-size: 1.4rem; }
+  h1 small { display: block; font-size: .8rem; font-weight: 400; color: var(--muted); }
+  .pill { padding: 4px 12px; border-radius: 999px; font-size: .8rem; font-weight: 600; color: #fff; background: var(--muted); }
+  .pill.online { background: var(--ok); } .pill.offline { background: var(--full); }
+  main { max-width: 900px; margin: 0 auto; padding: 12px 16px 32px; display: grid; gap: 16px;
+         grid-template-columns: 1fr 1fr; }
+  @media (max-width: 640px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+  .wide { grid-column: 1 / -1; }
+  .label { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
+  .level { display: flex; align-items: center; gap: 24px; }
+  .bin { width: 90px; height: 140px; border: 3px solid var(--text); border-top: none; border-radius: 0 0 14px 14px;
+         position: relative; overflow: hidden; flex-shrink: 0; }
+  .bin .fill { position: absolute; bottom: 0; left: 0; right: 0; height: 0%; background: var(--ok);
+               transition: height .8s ease, background .4s; }
+  .pct { font-size: 3.4rem; font-weight: 700; line-height: 1; }
+  .status { font-size: 1.1rem; font-weight: 600; margin-top: 6px; }
+  .stat { font-size: 1.6rem; font-weight: 600; margin-top: 4px; }
+  .msg { margin-top: 10px; color: var(--muted); font-size: .9rem; }
+  #err { display: none; background: #fdecec; color: #8a1f1f; padding: 12px 16px; border-radius: 12px;
+         max-width: 900px; margin: 8px auto 0; font-size: .9rem; }
+  canvas { max-height: 280px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>BinSense <small>Smart waste bin monitor</small></h1>
+  <span id="conn" class="pill">Connecting…</span>
+</header>
+<div id="err"></div>
+
+<main>
+  <section class="card">
+    <div class="label">Current fill level</div>
+    <div class="level" style="margin-top:12px">
+      <div class="bin"><div class="fill" id="fill"></div></div>
+      <div>
+        <div class="pct" id="pct">--%</div>
+        <div class="status" id="status">Waiting for data</div>
+      </div>
+    </div>
+    <div class="msg" id="advice"></div>
+  </section>
+
+  <section class="card">
+    <div class="label">Last update</div>
+    <div class="stat" id="updated">--</div>
+    <div class="msg" id="ago"></div>
+    <div class="label" style="margin-top:22px">Readings loaded</div>
+    <div class="stat" id="count">--</div>
+  </section>
+
+  <section class="card wide">
+    <div class="label" style="margin-bottom:10px">Fill level history</div>
+    <canvas id="chart"></canvas>
+  </section>
+</main>
+
+<script>
+// ====== SETTINGS: change these two ======
+const CHANNEL_ID = "3619931";   // ThingSpeak channel ID (number shown on your channel page)
+const READ_KEY   = "9648YADK45NBX1ZM";                  // leave empty if the channel is Public; otherwise paste the Read API Key
+// ========================================
+
+const RESULTS = 60;          // how many past readings to show
+const REFRESH_MS = 20000;    // refresh interval
+const OFFLINE_AFTER_MS = 2 * 60 * 1000;  // no new data for 2 min = device offline
+
+const $ = id => document.getElementById(id);
+let chart;
+
+function level(p) {
+  if (p >= 80) return { name: "FULL", color: "var(--full)", advice: "Bin is almost full. Please empty it soon." };
+  if (p >= 50) return { name: "HALF", color: "var(--half)", advice: "Bin is about half full." };
+  return { name: "OK", color: "var(--ok)", advice: "Plenty of space left." };
+}
+
+function showError(text) {
+  const e = $("err");
+  e.textContent = text;
+  e.style.display = text ? "block" : "none";
+}
+
+function initChart() {
+  chart = new Chart($("chart"), {
+    type: "line",
+    data: { labels: [], datasets: [{ label: "Fill %", data: [], borderColor: "#2e9d57",
+            backgroundColor: "rgba(46,157,87,.15)", fill: true, tension: .3, pointRadius: 2 }] },
+    options: {
+      responsive: true,
+      scales: { y: { min: 0, max: 100, title: { display: true, text: "Fill (%)" } },
+                x: { ticks: { maxTicksLimit: 8 } } },
+      plugins: { legend: { display: false } }
+    }
+  });
+}
+
+async function refresh() {
+  if (CHANNEL_ID === "YOUR_CHANNEL_ID") {
+    showError("Set your ThingSpeak CHANNEL_ID at the top of the script in index.html.");
+    return;
+  }
+  const url = `https://api.thingspeak.com/channels/${CHANNEL_ID}/feeds.json?results=${RESULTS}` +
+              (READ_KEY ? `&api_key=${READ_KEY}` : "");
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("HTTP " + res.status + " (check channel ID, and Read key if the channel is private)");
+    const data = await res.json();
+    const feeds = (data.feeds || []).filter(f => f.field1 !== null && f.field1 !== "");
+    if (!feeds.length) throw new Error("Channel has no data yet. Check that the ESP32 is uploading.");
+    showError("");
+
+    const last = feeds[feeds.length - 1];
+    const pct = Math.round(parseFloat(last.field1));
+    const lv = level(pct);
+
+    $("pct").textContent = pct + "%";
+    $("status").textContent = lv.name;
+    $("status").style.color = lv.color;
+    $("advice").textContent = lv.advice;
+    $("fill").style.height = pct + "%";
+    $("fill").style.background = lv.color;
+
+    const t = new Date(last.created_at);
+    const age = Date.now() - t.getTime();
+    $("updated").textContent = t.toLocaleString();
+    $("ago").textContent = Math.max(0, Math.round(age / 1000)) + " seconds ago";
+    $("count").textContent = feeds.length;
+
+    const online = age < OFFLINE_AFTER_MS;
+    $("conn").textContent = online ? "Device online" : "Device offline";
+    $("conn").className = "pill " + (online ? "online" : "offline");
+
+    chart.data.labels = feeds.map(f => new Date(f.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    chart.data.datasets[0].data = feeds.map(f => parseFloat(f.field1));
+    chart.update();
+  } catch (err) {
+    showError("Could not load data: " + err.message);
+    $("conn").textContent = "No data";
+    $("conn").className = "pill offline";
+  }
+}
+
+initChart();
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
