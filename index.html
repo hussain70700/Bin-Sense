@@ -40,6 +40,7 @@
   #err { display: none; background: #fdecec; color: #8a1f1f; padding: 12px 16px; border-radius: 12px;
          max-width: 900px; margin: 8px auto 0; font-size: .9rem; }
   canvas { max-height: 280px; }
+  .pay { text-align: center; } .pay img { max-width: 100%; height: auto; background: #fff; padding: 8px; border-radius: 12px; }
   #alert { display: none; max-width: 868px; margin: 8px auto 0; padding: 14px 16px; border-radius: 12px; font-weight: 600; }
   #alert.half { display: block; background: var(--half); color: #221800; }
   #alert.full { display: block; background: #b83232; color: #fff; }
@@ -77,6 +78,12 @@
     <div class="msg" id="ago"></div>
     <div class="label" style="margin-top:22px">Readings loaded</div>
     <div class="stat" id="count">--</div>
+  </section>
+
+  <section class="card wide pay">
+    <div class="label">Support BinSense</div>
+    <p class="msg">Scan with the JazzCash app to send a payment.</p>
+    <img src="data:image/png;base64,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" alt="JazzCash QR code for Hussain Jamil" width="260">
   </section>
 
   <section class="card wide">
