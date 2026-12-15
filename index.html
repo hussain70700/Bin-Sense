@@ -122,14 +122,15 @@ function checkAlert(pct) {
   lastBand = band;
 }
 
-$("notify").onclick = async () => {
+async function enableAlerts() {
   if (!("Notification" in window)) { $("notify").textContent = "Not supported here"; return; }
   const result = await Notification.requestPermission();
-  if (result !== "granted") { $("notify").textContent = "Alerts blocked"; return; }
+  if (result !== "granted") { $("notify").textContent = result === "denied" ? "Alerts blocked" : "Enable alerts"; return; }
   $("notify").textContent = sendNotification("Alerts are on.") ? "Alerts on" : "On-page alerts only";
   lastBand = 0;
   refresh();
-};
+}
+$("notify").onclick = enableAlerts;
 
 function showError(text) {
   const e = $("err");
@@ -200,6 +201,19 @@ async function refresh() {
 
 initChart();
 refresh();
+
+// Alerts are on by default: use saved permission, or ask as soon as the page opens
+if ("Notification" in window) {
+  if (Notification.permission === "granted") $("notify").textContent = "Alerts on";
+  else if (Notification.permission === "denied") $("notify").textContent = "Alerts blocked";
+  else {
+    enableAlerts();
+    // some browsers only ask after a click, so ask again on the first click anywhere
+    document.addEventListener("click", e => {
+      if (e.target !== $("notify") && Notification.permission === "default") enableAlerts();
+    }, { once: true });
+  }
+}
 setInterval(refresh, REFRESH_MS);
 </script>
 </body>
